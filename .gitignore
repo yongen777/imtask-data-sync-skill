@@ -1,0 +1,8 @@
+work/
+logs/
+__pycache__/
+*.pyc
+*.token
+config_*.json
+run_*.py
+mapping_*.json
