@@ -1,6 +1,6 @@
 ---
 name: imtask-data-sync
-description: 为任意业务系统搭建确定性定时取数、表格清洗映射并上传至 IMTask 统一数据接入工作区（/api/data-inbox/{source_key}/upload），并注册 Windows 计划任务。
+description: 为任意业务系统搭建定时取数、Excel 模板刷新、字段清洗映射，以及向 IMTask 数据源上传表格或动态图文，并注册 Windows 计划任务。
 ---
 
 # IMTask 跨机自动取数与数据接入 Skill
@@ -60,6 +60,24 @@ python scripts/fetch_from_folder.py --watch-dir '\\server\share\每日报表' --
 
 `--state-file` 在抓取成功时写入哈希。生成采集脚本时，每轮用上一轮上传成功的状态初始化待确认状态文件，再把它传给抓取脚本。只有上传接口返回 `ok: true` 时，才把待确认状态替换为正式状态，上传失败时保留上一轮状态以便重试。独立抓取可通过 `--archive-dir` 在复制成功后归档原表。若归档要等上传成功，先保留原表，再在上传确认后根据抓取结果中的 `source` 归档。
 
+### 已有 Excel 模板时刷新工作簿
+
+用 [通用配方示例](examples/excel_template_recipe.example.json) 配置现场工作簿。安装依赖用运行任务的同一个 Python。Windows 优先使用本机 Excel 和 pywin32，其他环境使用 LibreOffice Calc。可用 SOFFICE 环境变量指定 LibreOffice 可执行文件。
+
+~~~powershell
+python -m pip install "openpyxl>=3.1" pypdfium2 Pillow
+python -m pip install pywin32
+python scripts/refresh_excel_template.py --recipe 'C:\work\recipe.json' --raw 'C:\work\export_20270101_0900.xlsx' --template 'C:\work\template.xlsx' --output 'C:\work\refreshed.xlsx' --output-dir 'C:\work\exports'
+~~~
+
+- inject 指定原始工作表、目标工作表和表头起始单元格。expected_headers 省略时按目标表的现有表头校验。formula_columns 支持 A:P 或 A:C,F，种子公式取目标表头的下一行。脚本按新数据行数补公式和清理尾行。
+- timestamp_cell 的 pattern 使用 Python 正则，从源文件名提取名为 timestamp 的捕获组。也可用 group 显式选组。input_format 和 output_format 使用 strptime 和 strftime 格式。
+- rollover_sheet 可选。脚本把最近一次日期和公式种子保存在隐藏状态页，源文件日期推进时才滚存旧数据及计算结果。首次执行如已有数据，旧时间戳须能按 output_format 解析出含年份的日期，或在 inject 指定 rollover_initial_date。省略 --output 时，成功后替换 --template。另存时把上次产出的工作簿作为下一次的 --template。
+- recalc.engine 默认 auto。可在配方里指定 excel 或 libreoffice，也可用 --engine 临时覆盖。没有可用引擎时退出。
+- image_exports 逐项填写工作表、矩形范围和范围外的导语单元格。导语取重算结果，caption_format 可用 {timestamp} 和 {caption}。图片默认 240 DPI，配方或单张图可用 dpi 覆盖。manifest.json 的 images 数组为每张图提供 name、caption 和 image_path。
+- clean_xlsx 可选，填写 sheets 和 output_xlsx，生成仅含所选页的纯值副本。imtask_csv 可选，填写 sheet、可选 range 或 header_row、columns 和 output_csv。columns 须提供手机号和姓名，可指向当前页表头，或用 {"mapping":"外部表头"} 指向外部 CSV/XLSX。mapping 填 path、key 和 source_key，XLSX 可加 sheet 和 header_row。映射缺失、键重复或手机号无效时终止。三个出口也可合并放在 exports 对象内。
+- 输出图片、纯值表、CSV 及清单均写入 --output-dir。重算或导出失败时退出码为非零。自定义配方、真实报表和导出文件留在现场工作目录。
+
 ### 第 3 步：本地联调验证
 1. 手动执行一次 `python run_<source_key>.py`，确认终端返回 `{"ok": true, "rows": N, "sha256": "..."}`。
 2. 提示用户在 IMTask 后台查看「最近接入记录」或在测试时间验收单聊推送。
@@ -70,3 +88,14 @@ python scripts/fetch_from_folder.py --watch-dir '\\server\share\每日报表' --
 ### 分发
 
 分发包只包含 `SKILL.md`、`双击配置令牌.bat`、`scripts/` 与 `examples/` 中的通用脚本和示例。现场生成的 `run_*.py`、`config_*.json`、`mapping_*.json`、`work/`、`logs/`、`__pycache__/`、令牌文件与浏览器登录目录均留在各自环境。
+### 暂存动态媒体包
+
+在 IMTask 普通通知模板中配置接收角色和发送时间，展开「自动数据源接入（动态媒体）」保存数据源键及媒体包有效时长。以下命令把清单和附件提交到 `/api/data-inbox/{source_key}/stage-media`。默认由定时任务或管理员点击「推送」触发投递。支持等待窗口的版本在到点没有可发送的新包时会等待，默认 15 分钟，可配置为 1–60 分钟。模板开启「新媒体包入库后自动推送」时，入库也可触发投递。
+
+```powershell
+python scripts/upload_to_imtask.py --base-url https://<业务主机> --source-key demo_notice --manifest "C:\路径\manifest.json"
+```
+
+Excel 引擎生成的 images 清单可以直接上传。混合媒体用 items 数组，每项包含 name、file_path，以及可选的 caption 和 kind。kind 默认 image，也支持 file 和 video。没有导语的附件可省略 caption。文件路径可以是绝对路径，也可以相对清单所在目录。
+
+命令复用现有令牌查找顺序，即单源令牌、my.token、环境变量。后端使用模板所属分级管理员的个人令牌，或该数据源的独立令牌。图片上限为 9 MB、文件和视频单项上限为 10 MB，multipart 请求总大小上限为 20 MB。入库回执包含批次号、入库时间和内容摘要，可在模板配置里查看附件和投递状态。超期包会被拦截。同一模板的定时投递和入库自动投递共用内容指纹防重，管理员仍可在后台手动补发。含真实数据的配方和产物保存在本地工作目录。

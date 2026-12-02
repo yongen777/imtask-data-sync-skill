@@ -1,0 +1,36 @@
+{
+  "inject": {
+    "source_sheet": "Demo Input",
+    "source_header_row": 1,
+    "target_sheet": "Demo Current",
+    "target_start": "C1",
+    "expected_headers": ["demo_key", "demo_value"],
+    "formula_columns": "A:B",
+    "rollover_sheet": "Demo Previous"
+  },
+  "timestamp_cell": {
+    "sheet": "Demo Report",
+    "cell": "B2",
+    "pattern": "(?P<timestamp>\\d{8}_\\d{4})",
+    "input_format": "%Y%m%d_%H%M",
+    "output_format": "%Y-%m-%d %H:%M"
+  },
+  "recalc": {
+    "engine": "auto"
+  },
+  "image_exports": [
+    {
+      "name": "demo_table",
+      "sheet": "Demo Report",
+      "range": "B2:F12",
+      "caption_cell": "B14",
+      "caption_format": "{timestamp}\n{caption}",
+      "output_png": "demo_table.png"
+    }
+  ],
+  "clean_xlsx": {
+    "sheets": ["Demo Report"],
+    "output_xlsx": "demo_values.xlsx"
+  },
+  "imtask_csv": null
+}
